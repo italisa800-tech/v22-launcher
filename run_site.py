@@ -59,7 +59,10 @@ shutil.copy(os.path.join(HERE, "login_gate.py"), os.path.join(APP_DIR, "login_ga
 with open(os.path.join(APP_DIR, "run_gate.py"), "w") as f:
     f.write(
         "import os, uvicorn\n"
-        "import app as chartapp\n"
+        "import importlib.util, sys\n"
+        "_f = 'app mobile.py' if os.path.exists('app mobile.py') else 'app.py'\n"
+        "_sp = importlib.util.spec_from_file_location('chartapp', _f)\n"
+        "chartapp = importlib.util.module_from_spec(_sp); sys.modules['chartapp'] = chartapp; _sp.loader.exec_module(chartapp)\n"
         "from login_gate import Gate\n"
         "chartapp.app.add_middleware(Gate)\n"
         "uvicorn.run(chartapp.app, host='0.0.0.0', port=int(os.environ.get('PORT', 7860)))\n")
@@ -116,7 +119,8 @@ print("5/5 site is up (link sent to ntfy, not shown in the public log)")
 
 table = f"{url}/?symbol={SYMBOL}&key={LINK_KEY}"
 chart = f"{url}/chart?symbol={SYMBOL}&key={LINK_KEY}"
-notify("TABLE: " + table + "\nCHART: " + chart + f"\nLive for about {RUN_MIN // 60}h {RUN_MIN % 60}m", click=chart)
+chart_mobile = f"{url}/chart/mobile?symbol={SYMBOL}&key={LINK_KEY}"
+notify("TABLE: " + table + "\nCHART: " + chart + "\nCHART MOBILE: " + chart_mobile + f"\nLive for about {RUN_MIN // 60}h {RUN_MIN % 60}m", click=chart)
 
 # 5. keep alive until the deadline; restart nothing, just exit cleanly if a process dies
 while time.time() - T0 < RUN_MIN * 60:
