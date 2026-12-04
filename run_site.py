@@ -93,18 +93,30 @@ print("   token_status:", st.get("token_status"))
 if st.get("token_status") != "ACTIVE":
     notify("Upstox token is not ACTIVE - page will show 'Data Not Found'")
 
-# 4. Cloudflare quick tunnel
+# 4. Cloudflare quick tunnel  (retries; http2 is more reliable than QUIC on GitHub runners)
 tun_log_path = os.path.join(HERE, "tunnel.log")
-tun_log = open(tun_log_path, "w")
-tun_p = subprocess.Popen(["cloudflared", "tunnel", "--url", "http://127.0.0.1:7860", "--no-autoupdate"],
-                         stdout=tun_log, stderr=subprocess.STDOUT)
 url = None
-for _ in range(90):
-    m = re.search(r"https://[-a-z0-9]+\.trycloudflare\.com", open(tun_log_path).read())
-    if m:
-        url = m.group(0)
+tun_p = None
+for attempt in range(1, 5):
+    if tun_p is not None:
+        tun_p.terminate()
+    tun_log = open(tun_log_path, "w")
+    tun_p = subprocess.Popen(["cloudflared", "tunnel", "--url", "http://127.0.0.1:7860", "--no-autoupdate",
+                              "--protocol", "http2", "--edge-ip-version", "4"],
+                             stdout=tun_log, stderr=subprocess.STDOUT)
+    for _ in range(60):
+        m = re.search(r"https://[-a-z0-9]+\.trycloudflare\.com", open(tun_log_path).read())
+        if m:
+            url = m.group(0)
+            break
+        if tun_p.poll() is not None:
+            break
+        time.sleep(1)
+    if url:
         break
-    time.sleep(1)
+    print(f"tunnel attempt {attempt} failed; cloudflared said:")
+    print("\n".join(open(tun_log_path).read().splitlines()[-8:]))   # no URL exists here, safe for the public log
+    time.sleep(5)
 if not url:
     print("Tunnel did not start")
     notify("Tunnel failed to start")
