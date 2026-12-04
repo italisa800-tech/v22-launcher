@@ -93,33 +93,48 @@ print("   token_status:", st.get("token_status"))
 if st.get("token_status") != "ACTIVE":
     notify("Upstox token is not ACTIVE - page will show 'Data Not Found'")
 
-# 4. Cloudflare quick tunnel  (retries; http2 is more reliable than QUIC on GitHub runners)
+# 4. public tunnel.  Cloudflare quick tunnels often answer 429 (rate limit) on shared GitHub IPs,
+#    so: Cloudflare with slow back-off first, then localhost.run (ssh) as a fallback, then Cloudflare again.
 tun_log_path = os.path.join(HERE, "tunnel.log")
 url = None
 tun_p = None
-for attempt in range(1, 5):
+
+
+def try_tunnel(kind):
+    global tun_p
     if tun_p is not None:
         tun_p.terminate()
     tun_log = open(tun_log_path, "w")
-    tun_p = subprocess.Popen(["cloudflared", "tunnel", "--url", "http://127.0.0.1:7860", "--no-autoupdate",
-                              "--protocol", "http2", "--edge-ip-version", "4"],
-                             stdout=tun_log, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        m = re.search(r"https://[-a-z0-9]+\.trycloudflare\.com", open(tun_log_path).read())
+    if kind == "cf":
+        cmd = ["cloudflared", "tunnel", "--url", "http://127.0.0.1:7860", "--no-autoupdate", "--protocol", "http2", "--edge-ip-version", "4"]
+        pat = r"https://[-a-z0-9]+\.trycloudflare\.com"
+    else:
+        cmd = ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ServerAliveInterval=30",
+               "-o", "ExitOnForwardFailure=yes", "-R", "80:127.0.0.1:7860", "nokey@localhost.run"]
+        pat = r"https://[-a-z0-9]+\.lhr\.life"
+    tun_p = subprocess.Popen(cmd, stdout=tun_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    for _ in range(45):
+        m = re.search(pat, open(tun_log_path).read())
         if m:
-            url = m.group(0)
-            break
+            return m.group(0)
         if tun_p.poll() is not None:
             break
         time.sleep(1)
+    tail = open(tun_log_path).read().splitlines()[-3:]
+    print(f"tunnel ({kind}) failed:", " | ".join(x[:160] for x in tail))   # no URL exists here, safe for the public log
+    return None
+
+
+plan = ["cf", "cf", "lhr", "cf", "lhr", "cf", "lhr", "cf"]
+for i, kind in enumerate(plan):
+    url = try_tunnel(kind)
     if url:
+        print("tunnel provider:", kind)
         break
-    print(f"tunnel attempt {attempt} failed; cloudflared said:")
-    print("\n".join(open(tun_log_path).read().splitlines()[-8:]))   # no URL exists here, safe for the public log
-    time.sleep(5)
+    time.sleep(20 if kind == "cf" else 5)
 if not url:
     print("Tunnel did not start")
-    notify("Tunnel failed to start")
+    notify("Tunnel failed to start (Cloudflare 429 + fallback failed). Re-run the workflow in a few minutes.")
     sys.exit(1)
 print("::add-mask::" + url)              # hides the URL if it ever appears in the public log
 print("4/5 tunnel created, waiting until reachable ...")
